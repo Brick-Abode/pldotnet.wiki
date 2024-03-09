@@ -1,1 +1,1 @@
-Wiki is empty for now.
+Here are some resources for pl/dotnet.
