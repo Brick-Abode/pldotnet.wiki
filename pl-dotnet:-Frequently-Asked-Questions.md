@@ -1,3 +1,5 @@
+Here is a snapshot (circa 9 March 2024) of our FAQ:
+
 # pl/dotnet: Frequently Asked Questions
 
 ## Introduction
