@@ -48,13 +48,15 @@ Our project wiki is at [https://github.com/Brick-Abode/pldotnet/wiki](https://gi
 
 ### Is there a white paper explaining the project?
 
-Yes, titled "The pl/dotnet Extension to PostgreSQL, v1". It is included in our source code in the `docs/` subdirectory.
+Yes, you can find the [whitepaper on our wiki](https://github.com/Brick-Abode/pldotnet/wiki/pldotnet:-White-Paper).
 
 ### Is pl/dotnet fast?
 
 In our benchmarks, pl/csharp is the fastest procedural language in PostgreSQL.  pl/fsharp is second-fastest, less than 1% slower than pl/csharp.
 
 These benchmarks are somewhat arbitrary, merely having been designed for our own needs, but the were not cherry picked or tuned; we built the tests first and only benchmarked them afterwards. We wish for the benchmarks to be fair and welcome submissions to improve them.
+
+More details of the benchmarks can be found in our [whitepaper](https://github.com/Brick-Abode/pldotnet/wiki/pldotnet:-White-Paper).
 
 ### Does pl/dotnet support a lot of types?
 
@@ -108,21 +110,27 @@ Here is the complete list of type mappings:
 
 NPGSQL is an open source ADO.NET Data Provider for PostgreSQL. You can find out more at their website, [https://www.npgsql.org/](https://www.npgsql.org/).
 
-pl/dotnet uses NPGSQL to map PostgreSQL data types to .NET data types. This provides us a very high quality of data type mapping, since NPGSQL has long been in widespread use, and it maximizes code mobility for developers seeking to move their client code into the database as stored procedures.
+pl/dotnet embraced NPGSQL as our PostgreSQL compatibility layer to provide maximum transparency and ease in migrating code between a database client and the database server.
 
-pl/dotnet also uses NPGSQL in our implementation of SPI.
+pl/dotnet uses NPGSQL to map PostgreSQL data types to .NET data types.  pl/dotnet also uses NPGSQL in our implementation of SPI.
 
-We believe that maximal compatibility with NPGSQL will allow transparent migration of C# and F# code from the client to the server, which is a strategic goal for our project.
+We make use of NPGSQL by incorporating it into pl/dotnet with minor, low-level modifications.  We make use of NPGSQL's own regression test suite and are working towards perfect compatibility with it.
+
+We are very grateful to the authors of NPGSQL, as their work forms an integral piece of our own project.
 
 ### How compatible is my NPGSQL client code with pl/dotnet?
 
-At the moment, we are 100% compatible with all supported NPGSQL types.
+We are 100% compatible with all supported NPGSQL types.
 
-Database access within stored procedures, via SPI, is fully NPGSQL-compatible in how you call them, though there are some minor differences, such as raising different exceptions in certain error conditions.
+Database access within stored procedures, via SPI, is fully NPGSQL-compatible in how you call them.  There are some minor differences, such as raising different exceptions in certain error conditions.
+
+We still have some minor NPGSQL features, like subtransactions, which have not been mapped yet; it is our intention to reach full support in time.
 
 ### How complete is your F# support compared to C#?
 
-Thanks to the magic of .NET, everything that works in C# *should* work in F#. We have complete unit testing for all supported features in both C# and F#.
+Very complete.  We have complete unit testing for all supported features in both C# and F#.
+
+Thanks to the magic of .NET, everything that works in C# *should* work in F#, and in our experience it does.
 
 ### How good is the code quality is pl/dotnet?
 
@@ -159,9 +167,7 @@ After you install it, you can use the normal Postgresql `CREATE FUNCTION`, `CREA
 
 Yes, by default pl/dotnet saves the generated source code in `/tmp/PlDotNET/GeneratedCodes`.
 
-To control this behavior, you can set the `SaveSourceCode` variable in `dotnet_src/Engine.cs` and specify the location by updating the `PathToSaveSourceCode` variable in the same file. This path needs to have mode of `0700`. Alternatively, you can set the `PrintSourceCode` variable in `dotnet_src/Engine.cs` to `true` to print the generated code to the console.
-
-Note that after making changes to the `dotnet_src/Engine.cs` file, you will need to rebuild the Debian packages and reinstall pl/dotnet.
+You can control this behavior by modifying pl/dotnet. You can set the `SaveSourceCode` variable in `dotnet_src/Engine.cs` and specify the location by updating the `PathToSaveSourceCode` variable in the same file. This path needs to have mode of `0700`. Alternatively, you can set the `PrintSourceCode` variable in `dotnet_src/Engine.cs` to `true` to print the generated code to the console.  Note that after making changes to the `dotnet_src/Engine.cs` file, you will need to rebuild and reinstall the package.
 
 ## NULL and STRICT
 
@@ -178,11 +184,13 @@ declare your function to be `STRICT` (or `RETURNS NULL ON NULL INPUT`, which is 
 
 Functions declared in this way will give an error if called with NULL, so the user function will never see a NULL value. For this reason, the type mapping is changed; `INT4` arguments are now mapped to `int` instead of `int?` in C#, or `Nullable<int>` in F#,  saving the developer the trouble of handling null values.
 
+We could have always mapped types to `T?`, but we chose to do it this way for a reason; if you have existing code which takes `T` instead of `T?` arguments, then this lets you map them cleanly and appropriately to SQL.
+
 ## Arrays
 
 ### How are arrays handled?
 
-Because PostgreSQL does not enforce dimensioning on its arrays, NPGSQL uses a very generic, boxed version of arrays in its API. You can read more about it here: https://www.npgsql.org/efcore/mapping/array.html.
+Because PostgreSQL does not enforce dimensioning on its arrays, NPGSQL uses [`Array`](https://learn.microsoft.com/en-us/dotnet/api/system.array?view=net-8.0), a very generic, boxed version of arrays in its API. You can read more about NPGSQL's handling here: https://www.npgsql.org/efcore/mapping/array.html.
 
 pl/dotnet supports the NPGSQL mapping, as always.
 
@@ -190,9 +198,16 @@ pl/dotnet supports the NPGSQL mapping, as always.
 
 ### Does pl/dotnet support procedures?
 
-It does.  Procedures in PostgreSQL are useful in that they are part of the transactional context of the caller and may modify the database.
+It does.  A reminder (from the PostgreSQL manual)[https://www.postgresql.org/docs/current/xproc.html] about the central elements of procedures:
 
-Here is an example which uses SPI to modify the database:
+```quote
+- Procedures do not return a function value; hence CREATE PROCEDURE lacks a RETURNS clause. However, procedures can instead return data to their callers via output parameters.
+- While a function is called as part of a query or DML command, a procedure is called in isolation using the CALL command.
+- A procedure can commit or roll back transactions during its execution (then automatically beginning a new transaction), so long as the invoking CALL command is not part of an explicit transaction block. A function cannot do that.
+- Certain function attributes, such as strictness, don't apply to procedures. Those attributes control how the function is used in a query, which isn't relevant to procedures.
+```
+
+Here is an example procedure using SPI to modify the database:
 
 ```sql
 user=# CREATE OR REPLACE PROCEDURE SPITransactionTestCommitFirst() AS $$
@@ -244,7 +259,7 @@ The similar plfsharp procedure can be found in the `SPITestTruncateAndAlterFShar
 
 ### Does pl/dotnet support functions?
 
-It does.  Functions in SQL are "pure" in the computational sense: they are expected to be transformations from inputs to outputs, with no externally-visible side effects.  Thus, you cannot modify the database from within a function.
+It does.  Functions in SQL are "pure" in the computational sense: they are expected to be transformations from inputs to outputs, with no externally-visible side effects.
 
 Here is an example in plcsharp:
 
@@ -284,7 +299,7 @@ user=# select make_pi_n_fs(1000);
 
 ### Does pl/dotnet support `DO` blocks?
 
-It does.  `DO` blocks are treated as though it were the body of a function with no parameters, returning void. It is parsed and executed a single time.
+It does.  `DO` blocks are treated as though it were the body of a function with no parameters, returning void.  They are parsed and executed a single time.
 
 Here are some examples:
 
@@ -469,8 +484,18 @@ all of the normal PostgreSQL trigger data:
     }
 ```
 
-Trigger function arguments are all mapped to strings, per the PostgreSQL
-convention, and placed in `TriggerData.Arguments`.
+These fields have the standard PostgreSQL meaning:
+
+- NewRow (Record): new database row for INSERT/UPDATE operations in row-level triggers. Null in statement-level triggers and for DELETE operations.
+- OldRow (Record): old database row for UPDATE/DELETE operations in row-level triggers. Null in statement-level triggers and for INSERT operations.
+- TriggerName (string): name of the trigger which fired.
+- TriggerWhen (string): "BEFORE", "AFTER", or "INSTEAD OF", depending on the trigger's definition.
+- TriggerLevel (string): "ROW" or "STATEMENT", depending on the trigger's definition.
+- TriggerEvent (string): operation for which the trigger was fired: INSERT, UPDATE, DELETE, or TRUNCATE.
+- RelationId (oid): table that caused the trigger invocation. This is now deprecated, and could disappear in a future release. Use TG_TABLE_NAME instead.
+- TableName (string): table that caused the trigger invocation.
+- TableSchema (string): schema of the table that caused the trigger invocation.
+- Arguments (string[]): arguments from the CREATE TRIGGER statement.
 
 ### How do I return from a trigger?
 
@@ -478,6 +503,14 @@ Triggers can return `ReturnMode.Normal`, `ReturnMode.TriggerSkip`, or
 `ReturnMode.TriggerModify` as appropriate, under the normal SQL/PostgreSQL
 trigger rules.  Look in `testtrigger.sql` for sample usage, or look in
 `TriggerData.cs` for the definition of `TriggerData`.
+
+### Where can I learn more about trigger functions?
+
+The PostgreSQL manual does not define
+trigger functions abstractly, so (the PL/pgSQL
+definition)[https://www.postgresql.org/docs/current/plpgsql-trigger.html]
+is a good reference, although basically all Procedural Languages in
+PostgreSQL do the same thing, including pl/dotnet.
 
 ### Where can I find examples of trigger functions?
 
@@ -497,7 +530,9 @@ All SPI functionality is exported via the NPGSQL-standard APIs.
 Sample code can be found in `tests/csharp/testspi.sql` and
 `tests/fsharp/testfsspi.sql`.
 
-#### Data Definition Language (DDL) Operations
+#### Supported Data Definition Language (DDL) Operations
+
+Here are the DDL operations we have tested:
 
 | C#      | F#      | Operation            | Description                                            |
 | ------- | ------- | -------------------- | ------------------------------------------------------ |
@@ -579,7 +614,9 @@ INFO:  Returned value = 10
 (1 row)
 ```
 
-#### Data Manipulation Language (DML) Operations
+#### Supported Data Manipulation Language (DML) Operations
+
+Here are the DML operations we have tested:
 
 | C#      | F#      | Operation  | Description                      |
 | ------- | ------- | ---------- | -------------------------------- |
@@ -588,7 +625,9 @@ INFO:  Returned value = 10
 | ✅  | ✅  | **Update** | Modify existing data in a table. |
 | ✅  | ✅  | **Delete** | Remove data from a table.        |
 
-#### Transaction Control
+#### Supported Transaction Control Operations
+
+Here are the DML operations we have tested:
 
 | C#      | F#      | Operation             | Description                       |
 | ------- | ------- | --------------------- | --------------------------------- |
@@ -643,24 +682,24 @@ user=# select numbers(10);
 Here is the generated code:
 
 ```csharp
-        public static IEnumerable<long?> numbers(long? count)
-        {
+    public static IEnumerable<long?> numbers(long? count)
+    {
 #line 1
-            if (count == null)
+        if (count == null)
+        {
+            for (long i = 0;; i++)
             {
-                for (long i = 0;; i++)
-                {
-                    yield return i;
-                }
-            }
-            else
-            {
-                for (long i = 0; i < count; i++)
-                {
-                    yield return i;
-                }
+                yield return i;
             }
         }
+        else
+        {
+            for (long i = 0; i < count; i++)
+            {
+                yield return i;
+            }
+        }
+    }
 ```
 
 ### How are set-returning functions (SRFs) supported in plfsharp?
@@ -673,14 +712,13 @@ Here is an example:
 user=# CREATE OR REPLACE FUNCTION numbers_fsharp(count INT4)
 RETURNS SETOF INT4 AS
 $$
-let c = if count.HasValue then count.Value else int 0
+    let c = if count.HasValue then count.Value else int 0
 
-match count.HasValue with
-| false ->
-    seq { for i in 0 .. System.Int32.MaxValue do yield i }
-| true ->
-    seq { for i in 0 .. count.Value - 1 do yield i }
-
+    match count.HasValue with
+    | false ->
+        seq { for i in 0 .. System.Int32.MaxValue do yield i }
+    | true ->
+        seq { for i in 0 .. count.Value - 1 do yield i }
 $$
 LANGUAGE plfsharp;
 CREATE FUNCTION
@@ -720,7 +758,7 @@ Here is the generated code:
 
 Yes, pl/csharp supports records.  Per the PostgreSQL convention,
 you cannot accept them as inputs, but you can create them to outputs.
-They are mapped to arrays of objects.
+They are mapped in dotnet to arrays of objects.
 
 Here's an example:
 
@@ -905,7 +943,10 @@ Here is the generated code:
 
 ### Can I control the mapping of types from dotnet to PostgreSQL?
 
-Yes, in a record context you can control the return type by using a `NpgsqlParameter`.
+Some dotnet types can be mapped to multiple PostgreSQL types.  In a normal
+context, pl/dotnet knows the correct type mapping and will handle it for
+you, but in a Record context, you can control the type mapping by using a
+`NpgsqlParameter`.
 
 Here is an example using plfsharp.
 
@@ -948,9 +989,9 @@ Yes.  Here is an example:
 user=# CREATE OR REPLACE FUNCTION table_array_test(lim int4)
 RETURNS TABLE(id integer[], name text) AS
 $$
-            return lim.HasValue
-                ? Enumerable.Range(0, lim.Value).Select(i => ((Array)new int?[] { i, i*i*i, null }, $"The number is {i}"))
-                : Enumerable.Empty<(Array? id, string? name)>();
+    return lim.HasValue
+        ? Enumerable.Range(0, lim.Value).Select(i => ((Array)new int?[] { i, i*i*i, null }, $"The number is {i}"))
+        : Enumerable.Empty<(Array? id, string? name)>();
 $$
 LANGUAGE plcsharp;
 CREATE FUNCTION
@@ -972,13 +1013,13 @@ while in a RECORD then return type is always `object[]`.
 Here is the generated code:
 
 ```csharp
-        public static IEnumerable<(Array? id, string? name)> table_array_test(int? lim)
-        {
+    public static IEnumerable<(Array? id, string? name)> table_array_test(int? lim)
+    {
 #line 1
-            return lim.HasValue
-                ? Enumerable.Range(0, lim.Value).Select(i => ((Array)new int? []{i, i * i * i, null}, $"The number is {i}"))
-                : Enumerable.Empty<(Array? id, string? name)>();
-        }
+        return lim.HasValue
+            ? Enumerable.Range(0, lim.Value).Select(i => ((Array)new int? []{i, i * i * i, null}, $"The number is {i}"))
+            : Enumerable.Empty<(Array? id, string? name)>();
+    }
 ```
 
 ### Does pl/fsharp support table functions?
@@ -989,14 +1030,14 @@ Yes.  Here is an example:
 tlewis=# CREATE OR REPLACE FUNCTION table_array_test_fsharp(lim int4)
 RETURNS TABLE(id integer[], name text) AS
 $$
-match lim.HasValue with
-| true ->
-    seq {
-        for i = 0 to lim.Value-1 do
-            yield struct([| Nullable(i); Nullable(i*i*i); System.Nullable() |], "The number is "+i.ToString());
-        }
-| false ->
-    Seq.empty
+    match lim.HasValue with
+    | true ->
+        seq {
+            for i = 0 to lim.Value-1 do
+                yield struct([| Nullable(i); Nullable(i*i*i); System.Nullable() |], "The number is "+i.ToString());
+            }
+    | false ->
+        Seq.empty
 $$
 LANGUAGE plfsharp;
 CREATE FUNCTION
@@ -1014,22 +1055,22 @@ tlewis=# SELECT * FROM table_array_test_fsharp(5);
 Here is the generated code:
 
 ```fsharp
-static member table_array_test_fsharp (lim: Nullable<int>) : seq<struct (Array * string)> =
-    match lim.HasValue with
-    | true ->
-        seq {
-            for i = 0 to lim.Value-1 do
-                yield struct([| Nullable(i); Nullable(i*i*i); System.Nullable() |], "The number is "+i.ToString());
-            }
-    | false ->
-        Seq.empty
+    static member table_array_test_fsharp (lim: Nullable<int>) : seq<struct (Array * string)> =
+        match lim.HasValue with
+        | true ->
+            seq {
+                for i = 0 to lim.Value-1 do
+                    yield struct([| Nullable(i); Nullable(i*i*i); System.Nullable() |], "The number is "+i.ToString());
+                }
+        | false ->
+            Seq.empty
 ```
 
 ### What is the performance problem with arrays?
 
 Because arrays are boxed, and because you don't know the dimensionality of an array, they behave more like trees than arrays, and navigating them is tedious and slow.
 
-We are forced to do this, because of our NPGSQL compatibility.  We have ideas for how this can be improved in future versions; they will be incompatible and will require developers to explicitly opt into them.
+We are forced to do this, because of our NPGSQL compatibility.  We have ideas for how this can be improved in future versions; they will be incompatible and will require developers to explicitly opt into them.  We have found some optimizations in our array handling in certain cases and hope to continue improving it.
 
 ## DLL support
 
