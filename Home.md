@@ -1,1 +1,1 @@
-Here are some resources for pl/dotnet.
+This wiki shares some resources for pl/dotnet.
